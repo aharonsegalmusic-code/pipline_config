@@ -1,0 +1,50 @@
+"""
+connection tests for the streamlit_dashboard service
+tests that mongo, mysql, and elasticsearch are reachable using this service's config
+run with: python streamlit_dashboard/test_connections.py
+"""
+
+import os
+import sys
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from streamlit_dashboard_config import StreamlitDashboardConfig
+from shared.mongo_connection import Mongo
+from shared.es_connection import ElasticsearchClient
+from shared.mysql_connection import MySQLClient
+
+config = StreamlitDashboardConfig()
+
+print("\n--- streamlit_dashboard connection tests ---\n")
+
+try:
+    mongo_client = Mongo(config.MONGO_URI, config.MONGO_DB)
+    mongo_client.client.admin.command("ping")
+    print("[OK]  mongo connected —", config.MONGO_URI)
+    mongo_client.close()
+except Exception as error:
+    print("[FAIL] mongo —", error)
+    print("       make sure mongo is running on port 27017")
+
+try:
+    mysql_client = MySQLClient(
+        config.MYSQL_HOST, config.MYSQL_PORT,
+        config.MYSQL_USER, config.MYSQL_PASSWORD,
+        config.MYSQL_DATABASE
+    )
+    mysql_client.fetch_all("SELECT 1")
+    print("[OK]  mysql connected —", config.MYSQL_HOST, config.MYSQL_DATABASE)
+    mysql_client.close()
+except Exception as error:
+    print("[FAIL] mysql —", error)
+    print("       make sure mysql is running on port 3306 and test_db_sql exists")
+
+try:
+    es_client = ElasticsearchClient(config.ES_HOST)
+    es_client.client.info()
+    print("[OK]  elasticsearch connected —", config.ES_HOST)
+except Exception as error:
+    print("[FAIL] elasticsearch —", error)
+    print("       make sure elasticsearch is running on port 9200")
+
+print()

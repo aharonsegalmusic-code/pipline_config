@@ -1,0 +1,8 @@
+fastapi
+uvicorn
+pymongo
+mysql-connector-python
+elasticsearch
+redis
+pandas
+pydantic[email]

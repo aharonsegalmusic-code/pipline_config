@@ -1,0 +1,7 @@
+confluent-kafka
+pymongo
+mysql-connector-python
+elasticsearch
+redis
+pandas
+pydantic[email]

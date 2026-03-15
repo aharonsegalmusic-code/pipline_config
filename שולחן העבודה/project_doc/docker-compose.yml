@@ -1,0 +1,487 @@
+###################################################
+#################+-----------------+###############
+#################|   ~ IMAGES ~    |###############
+#################+-----------------+###############
+###################################################
+
+services:
+
+# +--------------------+
+# |       MONGO        |
+# +--------------------+
+  mongo:
+    image: mongo:7
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_DATABASE: ${MONGO_DB}
+    volumes:
+      - mongo_data:/data/db
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+# +--------------------+
+# |   MONGO UI (WEB)   |
+# +--------------------+
+  mongo-express:
+    image: mongo-express:latest
+    ports:
+      - "8081:8081"
+    environment:
+      ME_CONFIG_MONGODB_SERVER: mongo
+      ME_CONFIG_MONGODB_PORT: 27017
+      ME_CONFIG_BASICAUTH_USERNAME: admin
+      ME_CONFIG_BASICAUTH_PASSWORD: admin
+    depends_on:
+      mongo:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+
+# +--------------------+
+# |       MYSQL        |
+# +--------------------+
+  mysql:
+    image: mysql:8.3
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./db_setup/init_db.sql:/docker-entrypoint-initdb.d/init_db.sql
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$$MYSQL_ROOT_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+# +--------------------+
+# |   MYSQL UI (WEB)   |
+# +--------------------+
+  cloudbeaver:
+    image: dbeaver/cloudbeaver:latest
+    ports:
+      - "8978:8978"
+    depends_on:
+      mysql:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+
+# +--------------------+
+# |    ELASTICSEARCH   |
+# +--------------------+
+  elasticsearch:
+    image: elasticsearch:9.0.2
+    ports:
+      - "9200:9200"
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+# +--------------------+
+# |      KIBANA        |
+# +--------------------+
+  kibana:
+    image: kibana:9.0.2
+    ports:
+      - "5601:5601"
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+
+# +--------------------+
+# |       KAFKA        |
+# +--------------------+
+  kafka:
+    image: confluentinc/cp-kafka:7.8.3
+    ports:
+      - "9092:9092"
+      - "29092:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,EXTERNAL://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      CLUSTER_ID: MkU3OEVBNTcwNTJENDM2Qk
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+# +--------------------+
+# |     KAFKA UI       |
+# +--------------------+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    ports:
+      - "8090:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: local
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+
+# +--------------------+
+# |       REDIS        |
+# +--------------------+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+# +--------------------+
+# |   REDIS UI (WEB)   |
+# +--------------------+
+  redisinsight:
+    image: redis/redisinsight:latest
+    ports:
+      - "5540:5540"
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+
+###################################################
+#################+-----------------+###############
+#################|    ~ CODE ~     |###############
+#################+-----------------+###############
+###################################################
+
+# restart: "no"
+
+# +------------------------+
+# | consumer_only          |
+# +------------------------+
+  consumer_only:
+    build:
+      context: .
+      dockerfile: consumer_only/Dockerfile
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC_IN: ${KAFKA_TOPIC_IN}
+      KAFKA_GROUP_ID: consumer_only_group
+      MONGO_URI: mongodb://mongo:27017/
+      MONGO_DB: ${MONGO_DB}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      ES_HOST: http://elasticsearch:9200
+      ES_INDEX_1: test_index_1
+      ES_INDEX_2: test_index_2
+      LOG_INDEX: system-logs
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+
+# +------------------------+
+# | producer_only          |
+# +------------------------+
+  producer_only:
+    build:
+      context: .
+      dockerfile: producer_only/Dockerfile
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC_OUT: ${KAFKA_TOPIC_OUT}
+      KAFKA_GROUP_ID: consumer_only_group
+      MONGO_URI: mongodb://mongo:27017/
+      MONGO_DB: ${MONGO_DB}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      ES_HOST: http://elasticsearch:9200
+      ES_INDEX_1: test_index_1
+      ES_INDEX_2: test_index_2
+      LOG_INDEX: system-logs
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      POLL_INTERVAL_SECONDS: 5
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+
+# +------------------------+
+# | producer_consumer      |
+# +------------------------+
+  producer_consumer:
+    build:
+      context: .
+      dockerfile: producer_consumer/Dockerfile
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_PC_TOPIC_IN: ${KAFKA_PC_TOPIC_IN}
+      KAFKA_PC_TOPIC_OUT: ${KAFKA_PC_TOPIC_OUT}
+      KAFKA_PC_GROUP_ID: producer_consumer_group
+      MONGO_URI: mongodb://mongo:27017/
+      MONGO_DB: ${MONGO_DB}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      ES_HOST: http://elasticsearch:9200
+      ES_INDEX_1: test_index_1
+      ES_INDEX_2: test_index_2
+      LOG_INDEX: system-logs
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+
+# +------------------------+
+# | consumer_only_api      |
+# +------------------------+
+  consumer_only_api:
+    build:
+      context: .
+      dockerfile: consumer_only_api/Dockerfile
+    ports:
+      - "8001:8001"
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC_IN: ${KAFKA_TOPIC_IN}
+      KAFKA_GROUP_ID: consumer_only_group
+      MONGO_URI: mongodb://mongo:27017/
+      MONGO_DB: ${MONGO_DB}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      ES_HOST: http://elasticsearch:9200
+      ES_INDEX_1: test_index_1
+      ES_INDEX_2: test_index_2
+      LOG_INDEX: system-logs
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    depends_on:
+      mongo:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+
+# +------------------------+
+# | producer_only_api      |
+# +------------------------+
+  producer_only_api:
+    build:
+      context: .
+      dockerfile: producer_only_api/Dockerfile
+    ports:
+      - "8002:8002"
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_TOPIC_OUT: ${KAFKA_TOPIC_OUT}
+      KAFKA_GROUP_ID: consumer_only_group
+      MONGO_URI: mongodb://mongo:27017/
+      MONGO_DB: ${MONGO_DB}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      ES_HOST: http://elasticsearch:9200
+      ES_INDEX_1: test_index_1
+      ES_INDEX_2: test_index_2
+      LOG_INDEX: system-logs
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    depends_on:
+      mongo:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+
+# +------------------------+
+# | producer_consumer_api  |
+# +------------------------+
+  producer_consumer_api:
+    build:
+      context: .
+      dockerfile: producer_consumer_api/Dockerfile
+    ports:
+      - "8003:8003"
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      KAFKA_PC_TOPIC_IN: ${KAFKA_PC_TOPIC_IN}
+      KAFKA_PC_TOPIC_OUT: ${KAFKA_PC_TOPIC_OUT}
+      KAFKA_PC_GROUP_ID: producer_consumer_group
+      MONGO_URI: mongodb://mongo:27017/
+      MONGO_DB: ${MONGO_DB}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      ES_HOST: http://elasticsearch:9200
+      ES_INDEX_1: test_index_1
+      ES_INDEX_2: test_index_2
+      LOG_INDEX: system-logs
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    depends_on:
+      mongo:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+
+# +------------------------+
+# | streamlit_dashboard    |
+# +------------------------+
+  streamlit_dashboard:
+    build:
+      context: .
+      dockerfile: streamlit_dashboard/Dockerfile
+    ports:
+      - "8501:8501"
+    environment:
+      MONGO_URI: mongodb://mongo:27017/
+      MONGO_DB: ${MONGO_DB}
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: root
+      MYSQL_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      ES_HOST: http://elasticsearch:9200
+      ES_INDEX_1: test_index_1
+      ES_INDEX_2: test_index_2
+      LOG_INDEX: system-logs
+    depends_on:
+      mongo:
+        condition: service_healthy
+      mysql:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - pipeline_net
+
+volumes:
+  mongo_data:
+  mysql_data:
+  es_data:
+  redis_data:
+
+networks:
+  pipeline_net:
+    driver: bridge
