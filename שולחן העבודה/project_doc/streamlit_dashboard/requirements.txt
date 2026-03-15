@@ -1,6 +1,0 @@
-streamlit
-pymongo
-mysql-connector-python
-elasticsearch
-pandas
-pydantic[email]
