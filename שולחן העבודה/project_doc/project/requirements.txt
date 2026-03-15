@@ -1,0 +1,18 @@
+# kafka
+kafka-python==2.0.2
+
+# mongodb
+pymongo==4.7.2
+
+# elasticsearch
+elasticsearch==8.13.2
+
+# speech recognition
+SpeechRecognition==3.10.4
+
+# api
+fastapi==0.111.1
+uvicorn==0.30.1
+
+# logger dependency
+python-dateutil==2.9.0

@@ -1,0 +1,191 @@
+version: "3.9"
+
+services:
+
+  # -----------------------------------------------------------------------
+  # infrastructure
+  # -----------------------------------------------------------------------
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.6.0
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+    healthcheck:
+      test: ["CMD", "bash", "-c", "echo ruok | nc localhost 2181 | grep imok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  kafka:
+    image: confluentinc/cp-kafka:7.6.0
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+    ports:
+      - "29092:29092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+    healthcheck:
+      test: ["CMD", "kafka-broker-api-versions", "--bootstrap-server", "localhost:9092"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  mongo:
+    image: mongo:7.0
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.13.4
+    environment:
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - ES_JAVA_OPTS=-Xms512m -Xmx512m
+    ports:
+      - "9200:9200"
+    volumes:
+      - es_data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:9200/_cluster/health || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 60s
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:8.13.4
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    ports:
+      - "5601:5601"
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+
+  # -----------------------------------------------------------------------
+  # application services
+  # -----------------------------------------------------------------------
+
+  1_file_ingestor:
+    build:
+      context: .
+      dockerfile: 1_file_ingestor/Dockerfile
+    depends_on:
+      kafka:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP}
+      KAFKA_TOPIC_OUT: ${KAFKA_TOPIC_RAW}
+      ES_HOST: ${ES_HOST}
+      LOG_INDEX: ${LOG_INDEX}
+      PODCAST_FOLDER: ${PODCAST_FOLDER}
+    volumes:
+      - podcasts:/podcasts
+
+  2_file_to_mongo_es:
+    build:
+      context: .
+      dockerfile: 2_file_to_mongo_es/Dockerfile
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP}
+      KAFKA_TOPIC_IN: ${KAFKA_TOPIC_RAW}
+      KAFKA_TOPIC_OUT: ${KAFKA_TOPIC_STORED}
+      KAFKA_GROUP_ID: file-to-mongo-es-group
+      MONGO_URI: ${MONGO_URI}
+      MONGO_DB: ${MONGO_DB}
+      ES_HOST: ${ES_HOST}
+      ES_INDEX: ${ES_INDEX}
+      LOG_INDEX: ${LOG_INDEX}
+    volumes:
+      - podcasts:/podcasts
+
+  3_transcriber:
+    build:
+      context: .
+      dockerfile: 3_transcriber/Dockerfile
+    depends_on:
+      kafka:
+        condition: service_healthy
+      mongo:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP}
+      KAFKA_TOPIC_IN: ${KAFKA_TOPIC_STORED}
+      KAFKA_TOPIC_OUT: ${KAFKA_TOPIC_TRANSCRIBED}
+      KAFKA_GROUP_ID: transcriber-group
+      MONGO_URI: ${MONGO_URI}
+      MONGO_DB: ${MONGO_DB}
+      MONGO_COLLECTION: ${MONGO_COLLECTION}
+      ES_HOST: ${ES_HOST}
+      ES_INDEX: ${ES_INDEX}
+      LOG_INDEX: ${LOG_INDEX}
+
+  4_analyzer:
+    build:
+      context: .
+      dockerfile: 4_analyzer/Dockerfile
+    depends_on:
+      kafka:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      KAFKA_BOOTSTRAP: ${KAFKA_BOOTSTRAP}
+      KAFKA_TOPIC_IN: ${KAFKA_TOPIC_TRANSCRIBED}
+      KAFKA_GROUP_ID: analyzer-group
+      ES_HOST: ${ES_HOST}
+      ES_INDEX: ${ES_INDEX}
+      LOG_INDEX: ${LOG_INDEX}
+      WORD_LISTS_PATH: ${WORD_LISTS_PATH}
+
+  5_query_api:
+    build:
+      context: .
+      dockerfile: 5_query_api/Dockerfile
+    depends_on:
+      mongo:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    ports:
+      - "8000:8000"
+    environment:
+      ES_HOST: ${ES_HOST}
+      ES_INDEX: ${ES_INDEX}
+      LOG_INDEX: ${LOG_INDEX}
+      MONGO_URI: ${MONGO_URI}
+      MONGO_DB: ${MONGO_DB}
+      MONGO_COLLECTION: ${MONGO_COLLECTION}
+      API_PORT: ${API_PORT}
+
+volumes:
+  mongo_data:
+  es_data:
+  podcasts:

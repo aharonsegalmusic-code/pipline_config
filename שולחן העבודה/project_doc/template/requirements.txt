@@ -1,0 +1,14 @@
+# root requirements — all packages across all services
+# used for running tests and connection_tests locally
+# individual services each have their own requirements.txt used by Docker
+
+fastapi
+uvicorn
+streamlit
+confluent-kafka
+pymongo
+mysql-connector-python
+elasticsearch==8.13.2
+redis
+pandas
+pydantic[email]

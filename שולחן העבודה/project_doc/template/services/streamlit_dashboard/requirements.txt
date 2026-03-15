@@ -1,0 +1,6 @@
+streamlit
+pymongo
+mysql-connector-python
+elasticsearch==8.13.2
+pandas
+pydantic[email]

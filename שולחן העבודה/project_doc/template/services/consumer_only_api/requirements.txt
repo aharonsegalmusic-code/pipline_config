@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+pymongo
+mysql-connector-python
+elasticsearch==8.13.2
+redis
+confluent-kafka
+pandas
+pydantic[email]

@@ -1,0 +1,26 @@
+{
+    "hostile": [
+        "genocide",
+        "war crimes",
+        "apartheid",
+        "massacre",
+        "nakba",
+        "displacement",
+        "humanitarian crisis",
+        "blockade",
+        "occupation",
+        "refugees",
+        "icc",
+        "bds"
+    ],
+    "less_hostile": [
+        "freedom flotilla",
+        "resistance",
+        "liberation",
+        "free palestine",
+        "gaza",
+        "ceasefire",
+        "protest",
+        "unrwa"
+    ]
+}
