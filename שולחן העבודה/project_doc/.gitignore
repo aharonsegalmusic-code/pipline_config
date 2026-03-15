@@ -8,5 +8,4 @@ venv/
 dist/
 build/
 .DS_Store
-doc/
 0.general/
